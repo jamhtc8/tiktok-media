@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Share to TikTok</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .acc { margin: 20px 0 8px; font-size: 14px; color: #aaa; text-transform: uppercase; letter-spacing: .05em; }
+  .post { background: #1d1d1d; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  .post.done { opacity: .45; }
+  .thumbs { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0; }
+  .thumbs img { height: 90px; border-radius: 4px; }
+  .title { font-weight: 600; }
+  .status { font-size: 13px; color: #aaa; margin-top: 6px; min-height: 1em; }
+  button { font-size: 17px; padding: 12px; border: 0; border-radius: 10px; width: 100%; background: #fe2c55; color: #fff; font-weight: 600; }
+  button:disabled { background: #555; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  .row button { background: #333; font-size: 14px; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Share to TikTok</h1>
+<div id="list">Loading…</div>
+<script>
+const doneKey = id => 'shared:' + id;
+
+async function toFiles(post) {
+  return Promise.all(post.images.map(async (url, i) => {
+    const res = await fetch(url, { cache: 'force-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const blob = await res.blob();
+    return new File([blob], String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' });
+  }));
+}
+
+function card(post) {
+  const el = document.createElement('div');
+  el.className = 'post' + (localStorage.getItem(doneKey(post.id)) ? ' done' : '');
+  el.innerHTML = `<div class="title"></div><div class="thumbs"></div>
+    <button disabled>Preparing…</button><div class="status"></div>
+    <div class="row"><button class="copy">Copy caption</button><button class="mark">Mark done</button></div>`;
+  el.querySelector('.title').textContent = post.title;
+  const thumbs = el.querySelector('.thumbs');
+  post.images.forEach(u => { const i = new Image(); i.src = u; i.loading = 'lazy'; thumbs.append(i); });
+  const btn = el.querySelector('button');
+  const status = el.querySelector('.status');
+  let files = null;
+
+  // Prefetch now: navigator.share must run within the tap's short user-activation window.
+  toFiles(post).then(f => {
+    files = f;
+    if (!navigator.canShare || !navigator.canShare({ files })) {
+      btn.textContent = 'This browser cannot share files';
+      status.textContent = 'Use Chrome on Android.' + (files.length > 10 ? ' Chrome shares at most 10 files.' : '');
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = `Share ${files.length} photos`;
+  }).catch(e => { btn.textContent = 'Load failed'; status.textContent = e.message; });
+
+  btn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(post.caption).catch(() => {});
+      await navigator.share({ files });
+      status.textContent = 'Caption copied. Paste it in TikTok.';
+    } catch (e) {
+      status.textContent = e.name === 'AbortError' ? 'Cancelled.' : e.name + ': ' + e.message;
+    }
+  };
+  el.querySelector('.copy').onclick = async () => {
+    await navigator.clipboard.writeText(post.caption);
+    status.textContent = 'Caption copied.';
+  };
+  el.querySelector('.mark').onclick = () => {
+    const on = !localStorage.getItem(doneKey(post.id));
+    on ? localStorage.setItem(doneKey(post.id), '1') : localStorage.removeItem(doneKey(post.id));
+    el.classList.toggle('done', on);
+  };
+  return el;
+}
+
+fetch('posts.json', { cache: 'no-store' }).then(r => r.json()).then(posts => {
+  const list = document.getElementById('list');
+  list.textContent = '';
+  if (!posts.length) { list.textContent = 'No posts yet.'; return; }
+  const byAcc = {};
+  posts.forEach(p => (byAcc[p.account] ||= []).push(p));
+  for (const [acc, items] of Object.entries(byAcc)) {
+    const h = document.createElement('div');
+    h.className = 'acc';
+    h.textContent = `${acc} (${items.length})`;
+    list.append(h, ...items.map(card));
+  }
+}).catch(e => { document.getElementById('list').textContent = 'Could not load posts.json: ' + e.message; });
+</script>
+</body>
+</html>
