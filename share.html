@@ -12,7 +12,8 @@
   .post { background: #1d1d1d; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
   .post.done { opacity: .45; }
   .thumbs { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0; }
-  .thumbs img { height: 90px; border-radius: 4px; }
+  .thumbs img, .thumbs video { height: 90px; border-radius: 4px; }
+  .thumbs video { height: 200px; }
   .title { font-weight: 600; }
   .status { font-size: 13px; color: #aaa; margin-top: 6px; min-height: 1em; }
   button { font-size: 17px; padding: 12px; border: 0; border-radius: 10px; width: 100%; background: #fe2c55; color: #fff; font-weight: 600; }
@@ -27,13 +28,15 @@
 <script>
 const doneKey = id => 'shared:' + id;
 
-async function toFiles(post) {
-  return Promise.all(post.images.map(async (url, i) => {
-    const res = await fetch(url, { cache: 'force-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-    const blob = await res.blob();
-    return new File([blob], String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' });
-  }));
+async function getFile(url, name, type) {
+  const res = await fetch(url, { cache: 'force-cache' });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return new File([await res.blob()], name, { type });
+}
+
+function toFiles(post) {
+  if (post.video) return getFile(post.video, 'video.mp4', 'video/mp4').then(f => [f]);
+  return Promise.all(post.images.map((url, i) => getFile(url, String(i + 1).padStart(2, '0') + '.jpg', 'image/jpeg')));
 }
 
 function card(post) {
@@ -44,7 +47,11 @@ function card(post) {
     <div class="row"><button class="copy">Copy caption</button><button class="mark">Mark done</button></div>`;
   el.querySelector('.title').textContent = post.title;
   const thumbs = el.querySelector('.thumbs');
-  post.images.forEach(u => { const i = new Image(); i.src = u; i.loading = 'lazy'; thumbs.append(i); });
+  if (post.video) {
+    const v = document.createElement('video');
+    Object.assign(v, { src: post.video, controls: true, muted: true, preload: 'metadata', playsInline: true });
+    thumbs.append(v);
+  } else post.images.forEach(u => { const i = new Image(); i.src = u; i.loading = 'lazy'; thumbs.append(i); });
   const btn = el.querySelector('button');
   const status = el.querySelector('.status');
   let files = null;
@@ -58,7 +65,7 @@ function card(post) {
       return;
     }
     btn.disabled = false;
-    btn.textContent = `Share ${files.length} photos`;
+    btn.textContent = post.video ? 'Share video' : `Share ${files.length} photos`;
   }).catch(e => { btn.textContent = 'Load failed'; status.textContent = e.message; });
 
   btn.onclick = async () => {
