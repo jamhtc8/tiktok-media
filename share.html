@@ -56,19 +56,42 @@ function card(post) {
   const status = el.querySelector('.status');
   let files = null;
 
-  // Prefetch now: navigator.share must run within the tap's short user-activation window.
-  toFiles(post).then(f => {
-    files = f;
-    if (!navigator.canShare || !navigator.canShare({ files })) {
-      btn.textContent = 'This browser cannot share files';
-      status.textContent = 'Use Chrome on Android.' + (files.length > 10 ? ' Chrome shares at most 10 files.' : '');
-      return;
-    }
+  // Files must be in memory before the Share tap: navigator.share only works within the tap's short activation window.
+  const prepare = () => {
+    btn.disabled = true;
+    btn.textContent = 'Preparing…';
+    return toFiles(post).then(f => {
+      files = f;
+      if (!navigator.canShare || !navigator.canShare({ files })) {
+        const mb = f.reduce((s, x) => s + x.size, 0) / 1048576;
+        btn.textContent = 'Cannot share here';
+        status.textContent = mb > 50 ? `Chrome shares at most 50 MB (this is ${mb.toFixed(0)} MB). Use the download link.`
+          : f.length > 10 ? 'Chrome shares at most 10 files.' : 'Use Chrome on Android.';
+        if (post.video) files = null;
+        return;
+      }
+      btn.disabled = false;
+      btn.textContent = post.video ? 'Share video' : `Share ${files.length} photos`;
+    }).catch(e => { btn.disabled = false; btn.textContent = 'Retry'; files = null; status.textContent = e.message; });
+  };
+
+  if (post.video) {
+    // Videos are big: load only the one you pick, and drop the previously loaded one.
+    const a = document.createElement('a');
+    Object.assign(a, { href: post.video, download: 'video.mp4', textContent: 'Download video' });
+    a.style.cssText = 'display:block;color:#aaa;font-size:13px;margin-top:6px';
+    status.after(a);
     btn.disabled = false;
-    btn.textContent = post.video ? 'Share video' : `Share ${files.length} photos`;
-  }).catch(e => { btn.textContent = 'Load failed'; status.textContent = e.message; });
+    btn.textContent = 'Load video';
+  } else prepare();
 
   btn.onclick = async () => {
+    if (!files) {
+      if (post.video && window.loadedVideoCard && window.loadedVideoCard !== el) window.loadedVideoCard.unload();
+      el.unload = () => { files = null; btn.textContent = 'Load video'; btn.disabled = false; };
+      if (post.video) window.loadedVideoCard = el;
+      return prepare();
+    }
     try {
       await navigator.clipboard.writeText(post.caption).catch(() => {});
       await navigator.share({ files });
