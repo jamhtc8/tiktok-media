@@ -6,27 +6,42 @@
 <meta name="robots" content="noindex">
 <title>Share to TikTok</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
-  .acc { margin: 20px 0 8px; font-size: 14px; color: #aaa; text-transform: uppercase; letter-spacing: .05em; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 0 16px 32px; background: #111; color: #eee; }
+  header { position: sticky; top: 0; z-index: 2; background: #111; margin: 0 -16px; padding: 12px 16px 10px; }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  #tabs { display: flex; gap: 8px; overflow-x: auto; }
+  #tabs button { flex: 0 0 auto; width: auto; background: #222; font-size: 15px; padding: 9px 14px; border-radius: 999px; text-transform: capitalize; }
+  #tabs button[aria-selected="true"] { background: #eee; color: #111; }
+  .count { opacity: .6; margin-left: 6px; }
   .post { background: #1d1d1d; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
-  .post.done { opacity: .45; }
   .thumbs { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0; }
-  .thumbs img, .thumbs video { height: 90px; border-radius: 4px; }
-  .thumbs video { height: 200px; }
+  .thumbs img { height: 90px; width: 51px; object-fit: cover; border-radius: 4px; background: #2a2a2a; flex: 0 0 auto; }
+  .thumbs video { height: 200px; border-radius: 4px; }
   .title { font-weight: 600; }
   .status { font-size: 13px; color: #aaa; margin-top: 6px; min-height: 1em; }
   button { font-size: 17px; padding: 12px; border: 0; border-radius: 10px; width: 100%; background: #fe2c55; color: #fff; font-weight: 600; }
   button:disabled { background: #555; }
   .row { display: flex; gap: 8px; margin-top: 8px; }
   .row button { background: #333; font-size: 14px; padding: 8px; }
+  .empty { color: #aaa; margin: 16px 0; }
+  .archive-toggle { background: none; border: 1px solid #333; color: #aaa; font-size: 15px; margin: 8px 0 12px; }
+  .archived .post { opacity: .7; }
 </style>
 </head>
 <body>
-<h1>Share to TikTok</h1>
+<header>
+  <h1>Share to TikTok</h1>
+  <nav id="tabs" role="tablist"></nav>
+</header>
 <div id="list">Loading…</div>
 <script>
 const doneKey = id => 'shared:' + id;
+const projectOf = post => post.id.split('/')[0];
+// A tap on the phone wins ('1' posted, '0' restored); otherwise posts.json decides.
+const isArchived = post => {
+  const v = localStorage.getItem(doneKey(post.id));
+  return v ? v === '1' : !!post.archived;
+};
 
 async function getFile(url, name, type) {
   const res = await fetch(url, { cache: 'force-cache' });
@@ -39,25 +54,33 @@ function toFiles(post) {
   return Promise.all(post.images.map((url, i) => getFile(url, String(i + 1).padStart(2, '0') + '.jpg', 'image/jpeg')));
 }
 
+// Photos of a waiting post are fetched only once its card is close to the screen.
+const nearScreen = new IntersectionObserver(entries => entries.forEach(e => {
+  if (!e.isIntersecting) return;
+  nearScreen.unobserve(e.target);
+  e.target.autoPrepare();
+}), { rootMargin: '200px' });
+
 function card(post) {
   const el = document.createElement('div');
-  el.className = 'post' + (localStorage.getItem(doneKey(post.id)) ? ' done' : '');
+  el.className = 'post';
   el.innerHTML = `<div class="title"></div><div class="thumbs"></div>
     <button disabled>Preparing…</button><div class="status"></div>
-    <div class="row"><button class="copy">Copy caption</button><button class="mark">Mark done</button></div>`;
+    <div class="row"><button class="copy">Copy caption</button><button class="mark"></button></div>`;
   el.querySelector('.title').textContent = post.title;
   const thumbs = el.querySelector('.thumbs');
   if (post.video) {
     const v = document.createElement('video');
     Object.assign(v, { src: post.video, controls: true, muted: true, preload: 'metadata', playsInline: true });
     thumbs.append(v);
-  } else post.images.forEach(u => { const i = new Image(); i.src = u; i.loading = 'lazy'; thumbs.append(i); });
+  } else post.images.forEach(u => { const i = new Image(); i.loading = 'lazy'; i.src = u; thumbs.append(i); });
   const btn = el.querySelector('button');
   const status = el.querySelector('.status');
-  let files = null;
+  let files = null, started = false;
 
   // Files must be in memory before the Share tap: navigator.share only works within the tap's short activation window.
   const prepare = () => {
+    started = true;
     btn.disabled = true;
     btn.textContent = 'Preparing…';
     return toFiles(post).then(f => {
@@ -83,7 +106,13 @@ function card(post) {
     status.after(a);
     btn.disabled = false;
     btn.textContent = 'Load video';
-  } else prepare();
+  } else if (isArchived(post)) {
+    btn.disabled = false;
+    btn.textContent = 'Load photos';
+  } else {
+    el.autoPrepare = () => { if (!started) prepare(); };
+    nearScreen.observe(el);
+  }
 
   btn.onclick = async () => {
     if (!files) {
@@ -105,25 +134,82 @@ function card(post) {
     status.textContent = 'Caption copied.';
   };
   el.querySelector('.mark').onclick = () => {
-    const on = !localStorage.getItem(doneKey(post.id));
-    on ? localStorage.setItem(doneKey(post.id), '1') : localStorage.removeItem(doneKey(post.id));
-    el.classList.toggle('done', on);
+    localStorage.setItem(doneKey(post.id), isArchived(post) ? '0' : '1');
+    render();
   };
   return el;
 }
 
-fetch('posts.json', { cache: 'no-store' }).then(r => r.json()).then(posts => {
-  const list = document.getElementById('list');
-  list.textContent = '';
-  if (!posts.length) { list.textContent = 'No posts yet.'; return; }
-  const byAcc = {};
-  posts.forEach(p => (byAcc[p.account] ||= []).push(p));
-  for (const [acc, items] of Object.entries(byAcc)) {
-    const h = document.createElement('div');
-    h.className = 'acc';
-    h.textContent = `${acc} (${items.length})`;
-    list.append(h, ...items.map(card));
+let posts = [], current = '', archiveOpen = false;
+const cards = new Map(); // built on first display, then reused so loaded files are kept
+
+function cardFor(post) {
+  if (!cards.has(post.id)) cards.set(post.id, card(post));
+  const el = cards.get(post.id);
+  el.querySelector('.mark').textContent = isArchived(post) ? 'Restore' : 'Mark posted';
+  // A restored card goes back to loading its photos by itself.
+  if (!post.video && !isArchived(post) && !el.autoPrepare) {
+    const btn = el.querySelector('button');
+    el.autoPrepare = () => { if (btn.textContent === 'Load photos') btn.click(); };
+    nearScreen.observe(el);
   }
+  return el;
+}
+
+function render() {
+  const projects = [...new Set(posts.map(projectOf))].sort();
+  if (!projects.includes(current)) current = projects[0];
+  const tabs = document.getElementById('tabs');
+  tabs.replaceChildren(...projects.map(name => {
+    const b = document.createElement('button');
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', name === current);
+    const n = document.createElement('span');
+    n.className = 'count';
+    n.textContent = posts.filter(p => projectOf(p) === name && !isArchived(p)).length;
+    b.append(name.replace(/-/g, ' '), n);
+    b.onclick = () => {
+      current = name;
+      archiveOpen = false;
+      localStorage.setItem('tab', name);
+      render();
+      scrollTo(0, 0);
+    };
+    return b;
+  }));
+
+  const mine = posts.filter(p => projectOf(p) === current);
+  const waiting = mine.filter(p => !isArchived(p));
+  const archived = mine.filter(isArchived);
+  const nodes = waiting.map(cardFor);
+  if (!waiting.length) {
+    const d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = 'Nothing waiting to be posted.';
+    nodes.push(d);
+  }
+  if (archived.length) {
+    const t = document.createElement('button');
+    t.className = 'archive-toggle';
+    t.setAttribute('aria-expanded', archiveOpen);
+    t.textContent = `${archiveOpen ? 'Hide' : 'Show'} archive (${archived.length} posted)`;
+    t.onclick = () => { archiveOpen = !archiveOpen; render(); };
+    nodes.push(t);
+    if (archiveOpen) {
+      const box = document.createElement('div');
+      box.className = 'archived';
+      box.append(...archived.map(cardFor));
+      nodes.push(box);
+    }
+  }
+  document.getElementById('list').replaceChildren(...nodes);
+}
+
+fetch('posts.json', { cache: 'no-store' }).then(r => r.json()).then(data => {
+  posts = data;
+  if (!posts.length) { document.getElementById('list').textContent = 'No posts yet.'; return; }
+  current = localStorage.getItem('tab') || projectOf(posts[0]);
+  render();
 }).catch(e => { document.getElementById('list').textContent = 'Could not load posts.json: ' + e.message; });
 </script>
 </body>
